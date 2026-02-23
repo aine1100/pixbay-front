@@ -15,6 +15,18 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { PaymentModal } from "@/features/payment/components/PaymentModal";
 import { paymentService } from "@/features/payment/services/payment.service";
+import { useUpdateJob } from "@/features/jobs/hooks/useJobs";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Pencil } from "lucide-react";
 
 const STATUS_COLORS: Record<string, string> = {
     ACTIVE: "bg-emerald-50 text-emerald-600 border-emerald-100",
@@ -28,11 +40,14 @@ export default function ClientJobsPage() {
     const { data: jobs, isLoading, refetch } = useMyJobs();
     const createJob = useCreateJob();
     const deleteJobMut = useDeleteJob();
+    const updateJobMut = useUpdateJob();
     const acceptBid = useAcceptBid();
     const rejectBid = useRejectBid();
 
     const [showCreate, setShowCreate] = useState(false);
+    const [isEditing, setIsEditing] = useState(false);
     const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+    const [itemToDelete, setItemToDelete] = useState<string | null>(null);
     const [form, setForm] = useState({ title: "", description: "", budget: "", location: "", deadline: "" });
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
 
@@ -49,32 +64,56 @@ export default function ClientJobsPage() {
 
     const selectedJob = (jobs || []).find((j: any) => j.id === selectedJobId);
 
-    const handleCreate = async () => {
+    const handleCreateOrUpdate = async () => {
         if (!form.title.trim() || !form.description.trim()) {
             toast.error("Title and description are required");
             return;
         }
         try {
-            await createJob.mutateAsync({
+            const data = {
                 title: form.title,
                 description: form.description,
                 budget: form.budget ? parseFloat(form.budget) : undefined,
                 location: form.location || undefined,
                 deadline: form.deadline || undefined
-            });
-            toast.success("Job posted successfully!");
+            };
+
+            if (isEditing && selectedJobId) {
+                await updateJobMut.mutateAsync({ id: selectedJobId, data });
+                toast.success("Job updated successfully!");
+            } else {
+                await createJob.mutateAsync(data);
+                toast.success("Job posted successfully!");
+            }
+
             setShowCreate(false);
+            setIsEditing(false);
             setForm({ title: "", description: "", budget: "", location: "", deadline: "" });
         } catch (err: any) {
-            toast.error(err.message || "Failed to post job");
+            toast.error(err.message || "Failed to save job");
         }
     };
 
-    const handleDelete = async (id: string) => {
+    const handleEditClick = () => {
+        if (!selectedJob) return;
+        setForm({
+            title: selectedJob.title,
+            description: selectedJob.description,
+            budget: selectedJob.budget ? selectedJob.budget.toString() : "",
+            location: selectedJob.location || "",
+            deadline: selectedJob.deadline ? new Date(selectedJob.deadline).toISOString().split('T')[0] : ""
+        });
+        setIsEditing(true);
+        setShowCreate(true);
+    };
+
+    const confirmDelete = async () => {
+        if (!itemToDelete) return;
         try {
-            await deleteJobMut.mutateAsync(id);
+            await deleteJobMut.mutateAsync(itemToDelete);
             toast.success("Job deleted");
-            if (selectedJobId === id) setSelectedJobId(null);
+            if (selectedJobId === itemToDelete) setSelectedJobId(null);
+            setItemToDelete(null);
         } catch (err: any) {
             toast.error(err.message || "Failed to delete");
         }
@@ -167,7 +206,11 @@ export default function ClientJobsPage() {
                         <p className="text-sm text-slate-500 font-medium mt-1">{(jobs || []).length} job{(jobs || []).length !== 1 ? "s" : ""} posted</p>
                     </div>
                     <button
-                        onClick={() => setShowCreate(true)}
+                        onClick={() => {
+                            setIsEditing(false);
+                            setForm({ title: "", description: "", budget: "", location: "", deadline: "" });
+                            setShowCreate(true);
+                        }}
                         className="flex items-center gap-2 px-5 h-11 bg-primary text-white rounded-xl font-semibold text-sm hover:bg-primary/90 transition-all"
                     >
                         <Plus className="w-4 h-4" />
@@ -250,12 +293,22 @@ export default function ClientJobsPage() {
                         <div className="p-8 pb-6 border-b border-slate-50">
                             <div className="flex items-start justify-between mb-3">
                                 <h2 className="text-lg font-semibold text-slate-900 tracking-tight pr-4">{selectedJob.title}</h2>
-                                <button
-                                    onClick={() => handleDelete(selectedJob.id)}
-                                    className="p-2 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-500 transition-all"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                </button>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        onClick={handleEditClick}
+                                        className="p-2 rounded-xl hover:bg-slate-50 text-slate-400 hover:text-primary transition-all"
+                                        title="Edit Job"
+                                    >
+                                        <Pencil className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                        onClick={() => setItemToDelete(selectedJob.id)}
+                                        className="p-2 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-500 transition-all"
+                                        title="Delete Job"
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                    </button>
+                                </div>
                             </div>
                             <p className="text-sm text-slate-500 font-medium mb-4 leading-relaxed">{selectedJob.description}</p>
                             <div className="flex flex-wrap gap-3">
@@ -382,8 +435,8 @@ export default function ClientJobsPage() {
                                                 <span className={cn(
                                                     "inline-block px-3 py-1 rounded-lg text-[11px] font-semibold border",
                                                     bid.status === "ACCEPTED" ? "bg-emerald-50 text-emerald-600 border-emerald-100" :
-                                                    bid.status === "REJECTED" ? "bg-red-50 text-red-500 border-red-100" :
-                                                    "bg-slate-50 text-slate-500 border-slate-100"
+                                                        bid.status === "REJECTED" ? "bg-red-50 text-red-500 border-red-100" :
+                                                            "bg-slate-50 text-slate-500 border-slate-100"
                                                 )}>
                                                     {bid.status}
                                                 </span>
@@ -422,8 +475,10 @@ export default function ClientJobsPage() {
                 <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in duration-200">
                     <div className="bg-white rounded-[32px] w-full max-w-lg p-8 shadow-2xl animate-in zoom-in-95 duration-300">
                         <div className="flex items-center justify-between mb-8">
-                            <h2 className="text-xl font-semibold text-slate-900">Post a New Job</h2>
-                            <button onClick={() => setShowCreate(false)} className="p-2 rounded-xl hover:bg-slate-100 transition-all">
+                            <h2 className="text-xl font-semibold text-slate-900">
+                                {isEditing ? "Edit Job Posting" : "Post a New Job"}
+                            </h2>
+                            <button onClick={() => { setShowCreate(false); setIsEditing(false); }} className="p-2 rounded-xl hover:bg-slate-100 transition-all">
                                 <X className="w-5 h-5 text-slate-400" />
                             </button>
                         </div>
@@ -484,17 +539,17 @@ export default function ClientJobsPage() {
 
                         <div className="flex gap-3 mt-8">
                             <button
-                                onClick={() => setShowCreate(false)}
+                                onClick={() => { setShowCreate(false); setIsEditing(false); }}
                                 className="flex-1 h-12 bg-slate-100 text-slate-600 rounded-xl font-semibold text-sm hover:bg-slate-200 transition-all"
                             >
                                 Cancel
                             </button>
                             <button
-                                onClick={handleCreate}
-                                disabled={createJob.isPending}
-                                className="flex-1 h-12 bg-primary text-white rounded-xl font-semibold text-sm hover:bg-primary/90 transition-all disabled:opacity-50"
+                                onClick={handleCreateOrUpdate}
+                                disabled={createJob.isPending || updateJobMut.isPending}
+                                className="flex-[2] h-12 bg-primary text-white rounded-xl font-semibold text-sm hover:bg-primary/90 transition-all disabled:opacity-50"
                             >
-                                {createJob.isPending ? <Loading size="sm" /> : "Post Job"}
+                                {createJob.isPending || updateJobMut.isPending ? <Loading size="sm" /> : (isEditing ? "Save Changes" : "Post Job")}
                             </button>
                         </div>
                     </div>
@@ -515,6 +570,32 @@ export default function ClientJobsPage() {
                     onOtpVerify={handleOtpVerify}
                 />
             )}
+
+            {/* Delete Confirmation */}
+            <AlertDialog open={!!itemToDelete} onOpenChange={(open) => !open && setItemToDelete(null)}>
+                <AlertDialogContent className="rounded-[32px] border-slate-100 bg-white">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="text-xl font-bold text-slate-900">Remove this Job?</AlertDialogTitle>
+                        <AlertDialogDescription className="text-slate-500 font-medium">
+                            This action cannot be undone. Any active bids will be cancelled.
+                            You cannot delete jobs that have already been accepted.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="gap-2 pt-4">
+                        <AlertDialogCancel className="rounded-xl border-slate-100 font-semibold h-11 px-6 hover:bg-slate-50">
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={confirmDelete}
+                            disabled={deleteJobMut.isPending}
+                            className="rounded-xl bg-red-500 hover:bg-red-600 text-white font-semibold h-11 px-6 flex items-center gap-2"
+                        >
+                            {deleteJobMut.isPending && <Loading size="sm" />}
+                            Delete Job
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

@@ -111,8 +111,12 @@ export function CreatorCard({
                         <button
                             onClick={async () => {
                                 try {
-                                    // Use userId instead of creatorId for chat initiation
-                                    const chat = await chatService.initiateChat(userId);
+                                    const recipientId = userId || id;
+                                    if (!recipientId) {
+                                        console.error("No recipient ID available for chat");
+                                        return;
+                                    }
+                                    const chat = await chatService.initiateChat(recipientId);
                                     window.location.href = `/client/messages?chatId=${chat.id}`;
                                 } catch (error) {
                                     console.error("Failed to initiate chat:", error);

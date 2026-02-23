@@ -83,14 +83,14 @@ export default function CreatorProfilePage() {
             return () => { socket.off("payment_completed"); };
         }
     }, [socket, payableBooking, refetchBookings]);
- //initiate payment shi
+    //initiate payment shi
     const initiatePayment = async (payload: any) => {
         if (!payableBooking) return;
         setIsPaying(true);
         try {
             const response = await paymentService.initializePayment(payableBooking.id, payload);
             console.info(`[Payment Flow] Backend Response:`, response);
-            
+
             if (response.success) {
                 const { data } = response;
 
@@ -103,15 +103,15 @@ export default function CreatorProfilePage() {
                 // Check for OTP requirement
                 if (data.meta?.authorization?.mode === "otp" || data.message?.toLowerCase().includes("otp")) {
                     console.info("[Payment Flow] OTP required, signaling modal...");
-                    return { 
-                        requiresOtp: true, 
-                        flw_ref: data.data?.flw_ref || data.flw_ref 
+                    return {
+                        requiresOtp: true,
+                        flw_ref: data.data?.flw_ref || data.flw_ref
                     };
                 }
 
                 // Check for successful confirmation
                 const isConfirmed = data.status === "success" && (data.message === "Charge successful" || data.message === "Charge initiated");
-                
+
                 if (isConfirmed) {
                     if (data.message === "Charge initiated" || payload.type === 'momo') {
                         toast.success("Payment initiated. Please confirm on your device.");
@@ -422,10 +422,16 @@ export default function CreatorProfilePage() {
                             <button
                                 onClick={async () => {
                                     try {
-                                        const chat = await chatService.initiateChat(creator.user.id);
+                                        const recipientId = creator.user?.id || creator.id;
+                                        if (!recipientId) {
+                                            toast.error("Unable to initiate chat: Recipient ID missing");
+                                            return;
+                                        }
+                                        const chat = await chatService.initiateChat(recipientId);
                                         window.location.href = `/client/messages?chatId=${chat.id}`;
-                                    } catch (error) {
+                                    } catch (error: any) {
                                         console.error("Failed to initiate chat:", error);
+                                        toast.error(error.message || "Failed to initiate chat");
                                     }
                                 }}
                                 className="w-full h-14 bg-slate-50 border border-slate-100 text-slate-900 rounded-2xl font-medium text-sm uppercase tracking-widest hover:bg-slate-100 transition-all active:scale-95"
