@@ -8,6 +8,39 @@ interface CustomRequestInit extends RequestInit {
     params?: Record<string, any>;
 }
 
+const FALLBACK_MESSAGES: Record<number, string> = {
+    400: "Invalid request. Please check your input.",
+    401: "Your session has expired. Please sign in again.",
+    403: "You do not have permission to perform this action.",
+    404: "We couldn't find what you were looking for.",
+    409: "This action couldn't be completed due to a conflict.",
+    422: "Some fields need your attention. Please review and try again.",
+    429: "Too many requests. Please try again shortly.",
+};
+
+const DEFAULT_ERROR_MESSAGE = "Something went wrong. Please try again.";
+
+const isUnsafeServerMessage = (message: string) => {
+    if (!message) return false;
+    const unsafePattern = /(prisma|sequelize|mongo|postgres|mysql|sql|sqlstate|ora-|e11000|constraint|duplicate key|relation|column|table|syntax error|cast to objectid|foreign key|unique index|stack trace)/i;
+    return unsafePattern.test(message);
+};
+
+const normalizeServerMessage = (message: unknown) => {
+    if (typeof message !== "string") return "";
+    const trimmed = message.trim();
+    return trimmed.length > 0 ? trimmed : "";
+};
+
+const getSafeErrorMessage = (status: number, serverMessage: string) => {
+    if (status >= 500) return DEFAULT_ERROR_MESSAGE;
+    if (isUnsafeServerMessage(serverMessage)) {
+        return FALLBACK_MESSAGES[status] || DEFAULT_ERROR_MESSAGE;
+    }
+    if (serverMessage) return serverMessage;
+    return FALLBACK_MESSAGES[status] || DEFAULT_ERROR_MESSAGE;
+};
+
 export const api = {
     async get(endpoint: string, options: CustomRequestInit = {}) {
         return this.request(endpoint, { ...options, method: 'GET' });
@@ -147,8 +180,25 @@ export const api = {
             }
 
             if (!response.ok) {
-                const error = await response.json().catch(() => ({}));
-                throw new Error(error.message || 'Something went wrong');
+                const contentType = response.headers.get("content-type") || "";
+                const errorPayload = contentType.includes("application/json")
+                    ? await response.json().catch(() => ({}))
+                    : await response.text().catch(() => "");
+                const serverMessage = normalizeServerMessage(
+                    typeof errorPayload === "string" ? errorPayload : (errorPayload as any)?.message
+                );
+                const safeMessage = getSafeErrorMessage(response.status, serverMessage);
+
+                if (serverMessage && serverMessage !== safeMessage) {
+                    console.error("[API Error] Server message suppressed:", serverMessage);
+                }
+
+                const err = new Error(safeMessage);
+                (err as any).status = response.status;
+                if (serverMessage) {
+                    (err as any).serverMessage = serverMessage;
+                }
+                throw err;
             }
 
             return await response.json();
